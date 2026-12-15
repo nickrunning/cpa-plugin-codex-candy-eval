@@ -177,7 +177,7 @@ async function load({ refresh = false } = {}) {
     const usable = new Set(credentials.filter(usableCredential).map((a) => a.id));
     const answers = new Set(credentials.flatMap((a) => a.candies.map((r) => answerKey(a.id, r))));
     const pages = new Set(credentials.flatMap((a) => a.pelicans.map((r) => pelicanKey(a.id, r.id))));
-    for (const expanded of [candyExpanded, fingerprintExpanded, pelicanExpanded, siwcExpanded]) {
+    for (const expanded of [candyExpanded, passiveExpanded, fingerprintExpanded, pelicanExpanded, siwcExpanded]) {
       for (const id of expanded) if (!ids.has(id)) expanded.delete(id);
     }
     for (const selection of [candySelected, fingerprintSelected, pelicanSelected, siwcSelected]) {
@@ -244,7 +244,7 @@ function showLogin(message) {
   passiveSettings = null;
   $("passive-id").value = "";
   loadError = storageError = "";
-  for (const collection of [candySelected, fingerprintSelected, pelicanSelected, siwcSelected, candyExpanded, fingerprintExpanded, pelicanExpanded, siwcExpanded, candyAnswersExpanded, pelicanPages]) collection.clear();
+  for (const collection of [candySelected, fingerprintSelected, pelicanSelected, siwcSelected, candyExpanded, passiveExpanded, fingerprintExpanded, pelicanExpanded, siwcExpanded, candyAnswersExpanded, pelicanPages]) collection.clear();
   for (const id of notices.keys()) setNotice(id, "");
   hideTip();
   document.querySelectorAll("dialog[open]").forEach((dialog) => dialog.close());

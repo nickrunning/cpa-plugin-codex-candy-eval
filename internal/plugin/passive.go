@@ -60,20 +60,168 @@ func savePassiveSettings(body []byte) managementResponse {
 
 // One summary per credential and model.
 type passiveSample struct {
-	CheckedAt   time.Time `json:"checked_at,omitzero"`
-	Missing     int       `json:"missing"`
-	LastMissing time.Time `json:"last_missing,omitzero"`
-	Overload    time.Time `json:"overload,omitzero"`
-	Overloaded  bool      `json:"overloaded,omitempty"`
-	// Prior misses within the window, only in memory for out-of-order completions.
+	CheckedAt   time.Time         `json:"checked_at,omitzero"`
+	Missing     int               `json:"missing"`
+	LastMissing time.Time         `json:"last_missing,omitzero"`
+	Overload    time.Time         `json:"overload,omitzero"`
+	Overloaded  bool              `json:"overloaded,omitempty"`
+	Total       int               `json:"total"`
+	Failures    int               `json:"failures"`
+	Recent      []passiveCheck    `json:"recent,omitempty"`
+	Incidents   []passiveIncident `json:"incidents,omitempty"`
+}
+
+type passiveCheck struct {
+	At      time.Time `json:"at"`
+	Missing bool      `json:"missing,omitempty"`
+}
+
+type passiveIncident struct {
+	Start      time.Time `json:"start"`
+	Last       time.Time `json:"last"`
+	Count      int       `json:"count"`
+	Overloaded bool      `json:"overloaded,omitempty"`
+	Recovered  time.Time `json:"recovered,omitzero"`
+	// Keep only recent miss times in memory to split an ongoing incident
+	// when a slower, successful request finishes out of order.
 	prior []time.Time
 }
 
 const signalWindow = 30 * time.Minute
+const incidentRetention = 90 * 24 * time.Hour
 
-func (s *passiveSample) trimPrior(cutoff time.Time) {
-	for len(s.prior) > 0 && s.prior[0].Before(cutoff) {
-		s.prior = s.prior[1:]
+func (s *state) pruneIncidents(now time.Time) {
+	cutoff := now.Add(-incidentRetention)
+	for _, models := range s.Passive {
+		for id, sample := range models {
+			n := 0
+			for n < len(sample.Incidents) && sample.Incidents[n].Last.Before(cutoff) {
+				n++
+			}
+			if n > 0 {
+				sample.Incidents = slices.Delete(sample.Incidents, 0, n)
+				models[id] = sample
+			}
+			for i := range sample.Incidents {
+				if sample.Incidents[i].Last.Before(now.Add(-signalWindow)) {
+					sample.Incidents[i].prior = nil
+				}
+			}
+		}
+	}
+}
+
+func (e passiveIncident) near(at time.Time) bool {
+	return !at.Before(e.Start.Add(-signalWindow)) && !at.After(e.Last.Add(signalWindow))
+}
+
+// Apply a check in request order. Keep incidents independent of the 20 marks.
+func (s *passiveSample) record(at time.Time, missing bool) bool {
+	if s.CheckedAt.Sub(at) > signalWindow || at.Equal(s.CheckedAt) {
+		return false
+	}
+	i, found := slices.BinarySearchFunc(s.Recent, at, func(c passiveCheck, t time.Time) int { return c.At.Compare(t) })
+	if found {
+		return false
+	}
+	s.Total++
+	if missing {
+		s.Failures++
+		if at.After(s.LastMissing) {
+			s.LastMissing = at
+		}
+		s.miss(at, i)
+	} else {
+		s.recover(at)
+	}
+	s.Recent = slices.Insert(s.Recent, i, passiveCheck{at, missing})
+	if len(s.Recent) > historyLimit {
+		s.Recent = s.Recent[1:]
+	}
+	if at.After(s.CheckedAt) {
+		s.CheckedAt = at
+	}
+	s.Missing, s.Overloaded = 0, false
+	if n := len(s.Incidents); n > 0 {
+		last := s.Incidents[n-1]
+		if last.Last.Equal(s.CheckedAt) {
+			s.Missing, s.Overloaded = last.Count, last.Overloaded
+		}
+	}
+	return true
+}
+
+func (s *passiveSample) miss(at time.Time, next int) {
+	// A late miss may already have a recovery or belong to the following run.
+	var recovery time.Time
+	if next < len(s.Recent) && !s.Recent[next].Missing {
+		recovery = s.Recent[next].At
+	}
+	i := len(s.Incidents)
+	for i > 0 && s.Incidents[i-1].Start.After(at) {
+		i--
+	}
+	if i > 0 {
+		e := &s.Incidents[i-1]
+		if e.near(at) && (e.Recovered.IsZero() || at.Before(e.Recovered)) {
+			e.Count++
+			if at.After(e.Last) {
+				e.prior = append(e.prior, e.Last)
+				e.Last = at
+			} else {
+				j, _ := slices.BinarySearchFunc(e.prior, at, time.Time.Compare)
+				e.prior = slices.Insert(e.prior, j, at)
+			}
+			for len(e.prior) > 0 && e.Last.Sub(e.prior[0]) > signalWindow {
+				e.prior = e.prior[1:]
+			}
+			e.Overloaded = e.Overloaded || e.near(s.Overload)
+			return
+		}
+	}
+	if i < len(s.Incidents) && recovery.IsZero() && s.Incidents[i].near(at) {
+		e := &s.Incidents[i]
+		e.Start = at
+		e.Count++
+		e.prior = slices.Insert(e.prior, 0, at)
+		e.Overloaded = e.Overloaded || e.near(s.Overload)
+		return
+	}
+	e := passiveIncident{Start: at, Last: at, Count: 1, Recovered: recovery}
+	e.Overloaded = e.near(s.Overload)
+	s.Incidents = slices.Insert(s.Incidents, i, e)
+}
+
+func (s *passiveSample) recover(at time.Time) {
+	for i := len(s.Incidents) - 1; i >= 0; i-- {
+		e := &s.Incidents[i]
+		if at.Before(e.Start) {
+			continue
+		}
+		if !e.Recovered.IsZero() && !at.Before(e.Recovered) {
+			return
+		}
+		if at.After(e.Last) {
+			e.Recovered = at
+			return
+		}
+		// A late success separates the earlier misses from the newer ones.
+		j, _ := slices.BinarySearchFunc(e.prior, at, time.Time.Compare)
+		if j > 0 {
+			tail := *e
+			tail.prior = e.prior[j:]
+			tail.Start = tail.Last
+			if len(tail.prior) > 0 {
+				tail.Start = tail.prior[0]
+			}
+			tail.Count = len(tail.prior) + 1
+			tail.Overloaded = tail.near(s.Overload)
+			e.Last, e.Count, e.Recovered = e.prior[j-1], e.Count-tail.Count, at
+			e.prior = e.prior[: j-1 : j-1]
+			e.Overloaded = e.near(s.Overload)
+			s.Incidents = slices.Insert(s.Incidents, i+1, tail)
+		}
+		return
 	}
 }
 
@@ -147,53 +295,38 @@ func observeUsage(data []byte) error {
 	sample := models[r.Model]
 	at := r.RequestedAt.UTC()
 	if r.Failed {
-		// Keep the latest 502 for the next request, without losing a match
-		// already observed for the current alert.
-		matched := sample.Missing > 0 && !sample.Overloaded && at.Sub(sample.CheckedAt).Abs() <= signalWindow
 		if at.After(sample.Overload) {
 			sample.Overload = at
 		}
-		sample.Overloaded = sample.Overloaded || matched
+		changed := false
+		for i := len(sample.Incidents) - 1; i >= 0; i-- {
+			e := &sample.Incidents[i]
+			if at.Sub(e.Last) > signalWindow {
+				break
+			}
+			if !e.Overloaded && e.near(at) {
+				e.Overloaded, changed = true, true
+				if e.Last.Equal(sample.CheckedAt) {
+					sample.Overloaded = true
+				}
+			}
+		}
 		models[r.Model] = sample
-		if matched {
+		if changed {
 			_ = saveStateLocked()
 		}
 		return nil
 	}
-	if !at.After(sample.CheckedAt) {
-		// A late complete pair can break a streak, but never clear a newer miss.
-		if missing || at.Equal(sample.CheckedAt) || len(sample.prior) == 0 || sample.CheckedAt.Sub(at) > signalWindow {
-			return nil
-		}
-		sample.trimPrior(at)
-		if n := len(sample.prior) + 1; n < sample.Missing {
-			sample.Missing = n
-			models[r.Model] = sample
-			_ = saveStateLocked()
-		}
+	previous := sample
+	if !sample.record(at, missing) {
 		return nil
 	}
-	previous := sample.Missing
-	wasOverloaded := sample.Overloaded
-	newWindow := at.Sub(sample.CheckedAt) > signalWindow
-	if !missing || newWindow {
-		sample.Missing = 0
-		sample.prior = nil
-	}
-	if missing {
-		if sample.Missing > 0 {
-			sample.prior = append(sample.prior, sample.CheckedAt)
-			sample.trimPrior(at.Add(-signalWindow))
-		}
-		sample.Missing++
-		sample.LastMissing = at
-	}
-	sample.Overloaded = missing && at.Sub(sample.Overload).Abs() <= signalWindow
-	sample.CheckedAt = at
 	models[r.Model] = sample
-	// Avoid rewriting all test histories for every successful request.
-	changed := wasOverloaded != sample.Overloaded || min(previous, 2) != min(sample.Missing, 2)
-	if newDiscovery || newWindow || changed || time.Since(records.lastSnapshot) >= 5*time.Minute {
+	records.passiveDirty = true
+	// Save new incidents and alert changes immediately, batch stable counts.
+	changed := len(previous.Incidents) != len(sample.Incidents) || previous.Overloaded != sample.Overloaded ||
+		min(previous.Missing, 2) != min(sample.Missing, 2)
+	if newDiscovery || previous.CheckedAt.IsZero() || changed || time.Since(records.lastSnapshot) >= 5*time.Minute {
 		_ = saveStateLocked()
 	}
 	return nil

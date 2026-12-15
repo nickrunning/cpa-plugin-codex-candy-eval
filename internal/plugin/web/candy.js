@@ -65,6 +65,78 @@ function candyTip(target) {
 }
 
 let passiveSettings = null;
+const passiveExpanded = new Set();
+
+function passiveVerdict(s) {
+  const pill = s.missing
+    ? statusPill(s.missing > 1 ? "bad" : "err", s.missing > 1 ? `连续缺失 ${s.missing} 次` : "首次缺失")
+    : statusPill("ok", s.last_missing ? "响应头已恢复" : "响应头完整");
+  return pill + (s.overloaded ? ' <span class="overload">过载 502</span>' : "");
+}
+
+function recheckButton(a, model) {
+  const blocker = runBlocker("candy", a) || (!catalogCache.models?.ids.includes(model) && "模型列表中没有此模型");
+  return `<button type="button" class="btn ghost" data-recheck="${esc(a.id)}" data-model="${esc(model)}" aria-label="复测 ${esc(model)} 一次" ${disabledFor(blocker)}>${a.running?.test === "candy" ? "测试中" : "复测一次"}</button>`;
+}
+
+function passiveModelRow(a, [model, s]) {
+  const candy = a.candies.findLast((r) => r.model === model);
+  const last = candy ? `最近糖果题 ${candyVerdict(candy)}<small>${fmtTime(candy.time)}</small>` : "暂无答题结果";
+  return `<div class="passive-model">
+    <div><b class="mono">${esc(model)}</b><small>检测 ${fmtNum(s.total)} 次 · 缺失 ${fmtNum(s.failures)} 次</small></div>
+    <div>${passiveVerdict(s)}<small>${fmtTime(s.checked_at)}${!s.missing && s.last_missing ? " · 上次缺失 " + fmtTime(s.last_missing) : ""}</small></div>
+    <div>${last}</div>${recheckButton(a, model)}
+  </div>`;
+}
+
+function passiveRow({ a, entries, total, failures }) {
+  const [model, s] = entries[0];
+  const open = passiveExpanded.has(a.id);
+  const recent = entries.flatMap(([model, sample]) => (sample.recent || []).map((r) => ({ ...r, model })))
+    .sort((x, y) => Date.parse(x.at) - Date.parse(y.at)).slice(-20);
+  const marks = recent.map((r) => {
+    const kind = r.missing ? "bad" : "ok";
+    const label = `${fmtTime(r.at)} · ${r.model} · ${r.missing ? "响应头缺失" : "响应头完整"}`;
+    return `<button class="mark-hit" type="button" aria-label="${esc(label)}" data-tip>${icon(STATUS_ICONS[kind], "mark " + kind)}</button>`;
+  }).join("");
+  return `<div class="row ${open ? "open" : ""}">
+    <div class="passive-row row-main" data-passive-id="${esc(a.id)}">
+      ${credentialView(a, open)}
+      <div class="passive-status">${passiveVerdict(s)}<small>${esc(model)} · ${fmtTime(s.checked_at)}</small></div>
+      <div class="passive-total"><b class="mono">${fmtNum(total)}</b> 次<small>缺失 ${fmtNum(failures)} 次</small></div>
+      <div class="marks">${marks || '<span class="none">—</span>'}</div>
+      ${recheckButton(a, model)}
+    </div>
+    ${open ? entries.map(entry => passiveModelRow(a, entry)).join("") : ""}
+  </div>`;
+}
+
+function renderIncidents() {
+  const history = $("passive-history"), list = $("passive-incidents");
+  const events = [];
+  let count = 0;
+  for (const a of credentials) {
+    for (const [model, s] of Object.entries(a.passive || {})) {
+      count += s.incidents?.length || 0;
+      if (history.open) {
+        for (const e of s.incidents || []) events.push({ a, model, e, active: s.missing && e.last === s.checked_at });
+      }
+    }
+  }
+  history.hidden = !count && !passiveSettings?.enabled;
+  $("passive-history-count").textContent = `异常历史 · 近 90 天 ${fmtNum(count)} 起`;
+  if (!history.open || !count) {
+    list.innerHTML = history.open && !history.hidden ? '<p>近 90 天暂无异常记录。</p>' : "";
+    return;
+  }
+  events.sort((x, y) => Date.parse(y.e.start) - Date.parse(x.e.start));
+  list.innerHTML = events.map(({ a, model, e, active }) => `<div class="passive-event">
+    <div class="credential"><b class="name">${esc(a.email || a.name || a.id)}</b><small class="mono">${esc(model)}</small></div>
+    <div>首次 ${fmtTime(e.start)}${e.start !== e.last ? `<small>末次 ${fmtTime(e.last)}</small>` : ""}</div>
+    <div>缺失 ${fmtNum(e.count)} 次${e.overloaded ? ' <span class="overload">过载 502</span>' : ""}</div>
+    <div>${e.recovered ? "已恢复 " + fmtTime(e.recovered) : active ? "尚未恢复" : "无恢复记录"}</div>
+  </div>`).join("");
+}
 
 function changePassive(change) {
   if (pending || !passiveSettings) return;
@@ -116,33 +188,31 @@ function renderPassive() {
     const automatic = selected.has(model) && !models.includes(model);
     return `<label><input type="checkbox" value="${esc(model)}" ${selected.has(model) ? "checked" : ""} ${disabled ? "disabled" : ""}>${esc(model)}${automatic ? '<small class="tag">自动发现</small>' : ""}</label>`;
   }).join("");
+  renderIncidents();
   if (!enabled) {
     $("passive-count").textContent = passiveSettings ? "已关闭" : "等待读取设置";
     $("passive-rows").innerHTML = "";
     return;
   }
-  const rows = credentials.flatMap((a) => Object.entries(a.passive || {})
-    .filter(([model, s]) => selected.has(model) && s.checked_at)
-    .map(([model, s]) => ({ a, model, s })));
-  rows.sort((x, y) => y.s.missing - x.s.missing || Date.parse(y.s.checked_at) - Date.parse(x.s.checked_at));
-  const alerts = rows.filter(({ s }) => s.missing).length;
-  $("passive-count").innerHTML = alerts
-    ? statusPill(rows[0].s.missing > 1 ? "bad" : "err", `疑似降智 ${alerts} 项`)
-    : rows.length ? `${rows.length} 项响应头完整` : "已开启 · 等待有效请求";
-  $("passive-rows").innerHTML = rows.map(({ a, model, s }) => {
-    const verdict = s.missing
-      ? statusPill(s.missing > 1 ? "bad" : "err", s.missing > 1 ? `连续缺失 ${s.missing} 次` : "首次缺失")
-      : statusPill("ok", s.last_missing ? "响应头已恢复" : "响应头完整");
-    const candy = a.candies.findLast((r) => r.model === model);
-    const last = candy ? `最近糖果题 ${candyVerdict(candy)} <small>${fmtTime(candy.time)}</small>` : "暂无答题结果";
-    const blocker = runBlocker("candy", a) || (!catalogCache.models?.ids.includes(model) && "模型列表中没有此模型");
-    return `<div class="passive-row">
-      <div class="credential"><b class="name">${esc(a.email || a.name || a.id)}</b><small class="mono">${esc(model)}</small></div>
-      <div>${verdict}${s.overloaded ? ' <span class="overload">过载 502</span>' : ""}<small>${fmtTime(s.checked_at)}${!s.missing && s.last_missing ? " · 上次缺失 " + fmtTime(s.last_missing) : ""}</small></div>
-      <div>${last}</div>
-      <button type="button" class="btn ghost" data-recheck="${esc(a.id)}" data-model="${esc(model)}" ${disabledFor(blocker)}>${a.running?.test === "candy" ? "测试中" : "复测一次"}</button>
-    </div>`;
-  }).join("");
+  // One row per credential. A newer success on another model cannot hide an alert.
+  const rows = [];
+  let checks = 0, alerts = 0;
+  for (const a of credentials) {
+    const entries = Object.entries(a.passive || {}).filter(([model, s]) => selected.has(model) && s.checked_at);
+    if (!entries.length) continue;
+    entries.sort(([, x], [, y]) => y.missing - x.missing || Date.parse(y.checked_at) - Date.parse(x.checked_at));
+    const total = entries.reduce((sum, [, s]) => sum + (s.total || 0), 0);
+    const failures = entries.reduce((sum, [, s]) => sum + (s.failures || 0), 0);
+    const focus = entries[0][1];
+    if (focus.missing) alerts++;
+    checks += total;
+    rows.push({ a, entries, total, failures, focus });
+  }
+  rows.sort((x, y) => y.focus.missing - x.focus.missing || Date.parse(y.focus.checked_at) - Date.parse(x.focus.checked_at));
+  $("passive-count").innerHTML = rows.length
+    ? `正常 ${rows.length - alerts} · ${alerts ? statusPill(rows[0].focus.missing > 1 ? "bad" : "err", "异常 " + alerts) : "异常 0"} · 累计检测 ${fmtNum(checks)} 次`
+    : "已开启 · 等待有效请求";
+  $("passive-rows").innerHTML = rows.length ? `<div class="passive-row passive-head"><span>凭证</span><span>当前状态</span><span>累计检测</span><span>最近 20 次</span><span></span></div>${rows.map(passiveRow).join("")}` : "";
 }
 
 function renderCandy() {
@@ -162,7 +232,17 @@ function initializeCandy() {
     const id = $("passive-id").value.trim();
     if (id && passiveSettings) selectPassiveModel(id, true);
   });
+  $("passive-history").addEventListener("toggle", renderIncidents);
   $("passive-rows").addEventListener("click", (e) => {
+    const mark = e.target.closest(".mark-hit");
+    if (mark) return showTip(mark);
+    const row = e.target.closest("[data-passive-id]");
+    if (row && !e.target.closest("[data-recheck]")) {
+      const id = row.dataset.passiveId;
+      passiveExpanded.has(id) ? passiveExpanded.delete(id) : passiveExpanded.add(id);
+      renderPassive();
+      return;
+    }
     const button = e.target.closest("[data-recheck]");
     if (!button || button.disabled) return;
     const { recheck, model } = button.dataset;

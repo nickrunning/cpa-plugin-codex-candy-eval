@@ -224,3 +224,71 @@ func TestPassiveDiscovery(t *testing.T) {
 		}
 	}
 }
+
+func TestPassiveHistorySurvivesNormalTraffic(t *testing.T) {
+	setupTest(t)
+	now := time.Now().UTC()
+	const model = "gpt-6.3-astra"
+	records.PassiveSettings.Enabled = true
+	send := func(i int, missing bool) {
+		t.Helper()
+		h := http.Header{"X-Codex-Plan-Type": {"team"}}
+		if !missing {
+			h.Set("X-Codex-Safety-Buffering-Enabled", "true")
+			h.Set("X-Codex-Safety-Buffering-Faster-Model", "fast")
+		}
+		data, _ := json.Marshal(map[string]any{"AuthID": "a", "Model": model, "Provider": "codex", "RequestedAt": now.Add(time.Duration(i) * time.Second), "Generate": true, "ResponseHeaders": h})
+		if err := observeUsage(data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send(0, true)
+	send(1, true)
+	send(1, true)
+	send(2, false)
+	snapshot := records.lastSnapshot
+	for i := 3; i <= 1001; i++ {
+		send(i, false)
+	}
+	if records.lastSnapshot != snapshot {
+		t.Fatal("rewrote unchanged status on ordinary traffic")
+	}
+	Quiesce()
+	records, loaded = emptyState(), false
+	loadState()
+	s := records.Passive["a"][model]
+	if s.Total != 1002 || s.Failures != 2 || len(s.Recent) != 20 || len(s.Incidents) != 1 || s.Missing != 0 {
+		t.Fatalf("unexpected history: %+v", s)
+	}
+	for _, r := range s.Recent {
+		if r.Missing {
+			t.Fatal("old miss in recent marks")
+		}
+	}
+	e := s.Incidents[0]
+	if e.Count != 2 || !e.Start.Equal(now) || !e.Recovered.Equal(now.Add(2*time.Second)) {
+		t.Fatal(e)
+	}
+	records.pruneIncidents(now.Add(incidentRetention + 2*time.Second))
+	s = records.Passive["a"][model]
+	if len(s.Incidents) != 0 || s.Failures != 2 || s.Total != 1002 {
+		t.Fatal("expiry changed lifetime totals")
+	}
+}
+
+func TestPassiveLateChecks(t *testing.T) {
+	var s passiveSample
+	now := time.Now().UTC()
+	send := func(i int, missing bool) { s.record(now.Add(time.Duration(i)*time.Second), missing) }
+	send(1, true)
+	send(3, true)
+	send(2, false)
+	send(5, false)
+	send(4, true)
+	if len(s.Incidents) != 2 || s.Incidents[0].Count != 1 || s.Incidents[1].Count != 2 || s.Missing != 0 || s.Failures != 3 || s.Total != 5 {
+		t.Fatal(s)
+	}
+	if !s.Incidents[1].Recovered.Equal(now.Add(5 * time.Second)) {
+		t.Fatal(s)
+	}
+}

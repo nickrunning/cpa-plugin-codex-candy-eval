@@ -13,7 +13,10 @@
 
 设置会立即保存到插件端，所有管理端共用。关闭总开关后停止发现和监测，历史摘要保留。清空记录保留设置和发现列表，新模型需要重新积累正常样本。
 
-插件通过 CPA 的 `usage.handle` 观察新请求，无需开启请求日志、读取 CPAMP 数据库或部署定时巡检。关闭时直接忽略回调。被动检测不额外请求模型，不自动调整凭证。展开面板可查看最近一次有效观测和同模型最近的糖果题结果。异常排在前面，时间按请求开始时间显示。并发请求中，30 分钟内迟到的完整响应会修正连续缺失次数，保留更新的异常。
+插件通过 CPA 的 `usage.handle` 观察新请求，无需开启请求日志、读取 CPAMP 数据库或部署定时巡检。关闭时直接忽略回调。被动检测不额外请求模型，不自动调整凭证。每个凭证占一行，汇总已选模型。异常凭证排在前面，同一凭证优先显示连续缺失次数最多的模型。展开凭证可查看各模型状态、累计次数和最近糖果题结果，按需复测。时间按请求开始时间显示。并发请求中，30 分钟内迟到的完整响应会修正连续缺失次数，保留更新的异常。
+
+- **最近 20 次**。合并已选模型的有效观测，按时间从左到右排列，悬停或点击圆点可查看模型、时间和结果。累计检测和缺失次数从本版开始统计，保留旧版最近状态，不回填过去流量。
+- **异常历史**。按凭证和模型合并连续缺失，记录开始、末次缺失、次数、关联过载和首次恢复时间。相邻缺失超过 30 分钟另起事件。按末次缺失保留近 90 天，正常流量、取消勾选和关闭监测不会冲掉历史。手动清空全部记录会清除历史与累计次数。
 
 | 观测 | 显示 |
 | --- | --- |
@@ -28,7 +31,7 @@
 
 管理接口 `GET /v0/management/plugins/cpa-codex-candy-eval/state` 返回 `passive_settings`。通过 `PUT /v0/management/plugins/cpa-codex-candy-eval/passive/settings` 提交完整设置，例如 `{"enabled":true,"auto_discover":true,"models":["gpt-6.3-astra"],"excluded":["gpt-6-luna"]}`。手动列表 `models` 和排除列表 `excluded` 各最多 200 项。服务器维护的 `discovered` 只读，最多 200 项。自动模式允许手动列表为空。兼容旧版请求，提交时省略 `auto_discover` 代表纯手动模式。
 
-状态接口的 `credentials[].passive` 按模型提供最近有效请求时间 `checked_at`、连续缺失次数 `missing`、上次缺失时间 `last_missing`、最近过载时间 `overload` 和本次缺失的过载标记 `overloaded`。无观测的字段可省略。被动检测只在原状态文件中保存摘要，不保存原始响应头、请求内容或密钥。初次观测、告警等级变化与恢复时保存，连续同状态的时间及计数随快照更新，重启后可能略有滞后。
+状态接口的 `credentials[].passive` 按模型提供最近有效请求时间 `checked_at`、连续缺失次数 `missing`、上次缺失时间 `last_missing`、最近过载时间 `overload` 和本次缺失的过载标记 `overloaded`。累计有效检测与缺失次数分别为 `total`、`failures`，`recent` 为该模型最近 20 次结果，`incidents` 为独立的异常历史。无观测的字段可省略。被动检测只在原状态文件中保存摘要，不保存原始响应头、请求内容或密钥。初次观测、告警等级变化与恢复时保存。同状态计数随用量事件每 5 分钟保存一次，插件正常退出时也会保存。进程被强制终止可能丢失最近未保存的计数。
 
 ## 安装被动检测版
 
@@ -37,10 +40,10 @@
 ```sh
 mkdir -p dist
 CGO_ENABLED=1 go build -trimpath -tags cshared -buildmode=c-shared \
-  -o dist/cpa-codex-candy-eval-v0.4.9-passive.4.so ./cmd/cpa-codex-candy-eval
+  -o dist/cpa-codex-candy-eval-v0.4.9-passive.5.so ./cmd/cpa-codex-candy-eval
 ```
 
-本分支沿用原插件 ID 和历史记录。备份旧库及状态文件，将旧库移出扫描目录，把新库放入 CPA 工作目录的 `plugins/linux/amd64/`。若已有商店版本锁定，请同步更新 `store.version` 和 `store.release-tag` 为 `0.4.9-passive.4` 和 `v0.4.9-passive.4`。启用插件并重启 CPA，确认插件列表中显示新版本且已注册、已启用。
+本分支沿用原插件 ID 和历史记录。备份旧库及状态文件，将旧库移出扫描目录，把新库放入 CPA 工作目录的 `plugins/linux/amd64/`。若已有商店版本锁定，请同步更新 `store.version` 和 `store.release-tag` 为 `0.4.9-passive.5` 和 `v0.4.9-passive.5`。启用插件并重启 CPA，确认插件列表中显示新版本且已注册、已启用。
 
 ```yaml
 plugins:

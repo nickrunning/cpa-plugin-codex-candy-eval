@@ -404,7 +404,7 @@ dialog::backdrop { background: rgb(0 0 0 / 35%); }
 .passive { margin-bottom: 12px; }
 .passive > summary { display: flex; align-items: center; gap: 8px; padding: 12px 16px; cursor: pointer; list-style: none; }
 .passive summary::-webkit-details-marker { display: none; }
-.passive[open] > summary .chev { transform: rotate(90deg); }
+.passive[open] > summary .chev, #passive-history[open] > summary .chev { transform: rotate(90deg); }
 .passive p, #passive-count, .passive-row small { color: var(--muted); font-size: 12px; }
 .passive-controls { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px 24px; padding: 0 16px 10px; font-size: 13px; }
 .passive-controls .switch { color: var(--ink); font-size: inherit; }
@@ -416,12 +416,23 @@ dialog::backdrop { background: rgb(0 0 0 / 35%); }
 #passive-add { display: flex; gap: 8px; max-width: 360px; }
 #passive-id { flex: 1; min-width: 0; padding: 0 8px; border-radius: 8px; border: 1px solid var(--control-line); background: var(--field); }
 .passive p { margin: 0 16px 8px; }
-.passive-row { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.4fr) minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 12px 16px; border-top: 1px solid var(--line); overflow-wrap: anywhere; font-size: 13px; }
+#passive-history > summary { display: flex; align-items: center; gap: 6px; padding: 6px 16px 12px; color: var(--accent-ink); font-size: 13px; cursor: pointer; list-style: none; }
+#passive-count { overflow-wrap: anywhere; }
+.passive-row, .passive-model, .passive-event { display: grid; gap: 12px; align-items: center; padding: 12px 16px; overflow-wrap: anywhere; font-size: 13px; }
+.passive-row { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) 84px 208px 88px; }
+.passive-head { padding-block: 9px; color: var(--muted); border-block: 1px solid var(--line); font-size: 12px; }
+.passive-model, .passive-event { background: var(--sunken); border-top: 1px solid var(--line); grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.4fr) minmax(0, 1fr) 88px; }
+.passive-event { grid-template-columns: minmax(0, 1.5fr) 1fr 1fr 1fr; }
 .passive .verdict.err { color: var(--warning-ink); background: var(--warning-soft); border-color: var(--warning-line); }
 .passive .overload { display: inline-block; color: var(--warning-ink); white-space: nowrap; }
-#passive-rows { max-height: 50vh; overflow-y: auto; }
-.passive-row small { display: block; margin-top: 3px; }
-.passive-row .btn { justify-self: end; }
-@media (max-width: 720px) {
-  .passive-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+#passive-rows, #passive-incidents { max-height: 50vh; overflow-y: auto; }
+.passive small { display: block; margin-top: 3px; color: var(--muted); font-size: 12px; }
+.passive .btn { justify-self: end; }
+@media (max-width: 900px) {
+  .passive-head { display: none; }
+  .passive-row { grid-template-columns: minmax(0, 1fr) auto; border-top: 1px solid var(--line); }
+  .passive-row .credential { grid-column: 1; }
+  .passive-row .btn { grid-column: 2; grid-row: 1; }
+  .passive-row .marks { grid-column: 1 / -1; max-width: 208px; }
+  .passive-model, .passive-event { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

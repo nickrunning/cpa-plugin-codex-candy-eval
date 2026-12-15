@@ -34,6 +34,7 @@ func recent[T any](h history[T]) history[T] {
 
 // state is everything the plugin persists, in the layout of schema stateSchemaVersion.
 type state struct {
+	passiveDirty    bool
 	lastSnapshot    time.Time                           // In-memory throttle for passive observations.
 	SchemaVersion   int                                 `json:"schema_version"`
 	PassiveSettings passiveSettings                     `json:"passive_settings"`
@@ -137,11 +138,13 @@ func saveStateLocked() error {
 		storageError = "测试记录保存失败：" + err.Error()
 	} else {
 		records.lastSnapshot = time.Now()
+		records.passiveDirty = false
 	}
 	return err
 }
 
 func writeState() error {
+	records.pruneIncidents(time.Now())
 	data, err := json.Marshal(records)
 	if err != nil {
 		return err

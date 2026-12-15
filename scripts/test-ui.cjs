@@ -57,7 +57,7 @@ const stableID = (kind, parts) => kind + ':' + crypto.createHash('sha256').updat
 
 (async () => {
   run(`passiveSettings = {enabled:false, models:["gpt-6.3-astra"]};
-    credentials = [{id:"a",name:"<demo>",candies:[{model:"gpt-6.2-sol",status:"wrong"}],
+    credentials = [{id:"a",name:"<demo>",provider:"codex",source:"auth_files",candies:[{model:"gpt-6.2-sol",status:"wrong"}],
     passive:{"gpt-6.3-astra":{checked_at:"2026-01-01T00:00:00Z",missing:2,overloaded:true,overload:"2026-01-01T00:40:00Z"}}}]; renderPassive()`);
   assert.equal(element('passive-count').textContent, '已关闭');
   assert.equal(element('passive-rows').innerHTML, '');
@@ -71,10 +71,21 @@ const stableID = (kind, parts) => kind + ':' + crypto.createHash('sha256').updat
   run(`passiveSettings.excluded = ["gpt-6.3-astra"]; renderPassive()`);
   assert.equal(element('passive-rows').innerHTML, '', 'exclusions override discovery');
   run(`passiveSettings.excluded = []; passiveSettings.models = ["gpt-6.3-astra"]; renderPassive()`);
-  assert.match(element('passive-count').innerHTML, /疑似降智 1 项/);
+  assert.match(element('passive-count').innerHTML, /异常 1/);
   assert.match(element('passive-rows').innerHTML, /&lt;demo&gt;.*连续缺失 2 次.*过载 502/s);
   assert.doesNotMatch(element('passive-rows').innerHTML, /答错/, 'another model cannot corroborate this warning');
-  run(`credentials = []; passiveSettings = null; renderPassive()`);
+  run(`passiveSettings.models.push("gpt-6.2-sol");
+    credentials[0].passive["gpt-6.2-sol"] = {checked_at:"2026-01-02T00:00:00Z",missing:0,total:25,failures:1,
+      recent:Array.from({length:20}, (_,i)=>({at:new Date(1796000000000+i*1000).toISOString()})),
+      incidents:[{start:"2026-01-01T00:00:00Z",last:"2026-01-01T00:01:00Z",count:1,recovered:"2026-01-02T00:00:00Z"}]};
+    $("passive-history").open=true; renderPassive()`);
+  assert.equal(element('passive-rows').innerHTML.match(/data-passive-id=/g).length, 1);
+  assert.equal(element('passive-rows').innerHTML.match(/mark-hit/g).length, 20);
+  assert.match(element('passive-rows').innerHTML, /连续缺失 2 次/, 'newer healthy model cannot hide an alert');
+  assert.match(element('passive-incidents').innerHTML, /gpt-6.2-sol.*已恢复/s);
+  run(`passiveExpanded.add("a");renderPassive()`);
+  assert.equal(element('passive-rows').innerHTML.match(/class="passive-model"/g).length, 2);
+  run(`credentials = []; passiveSettings = null; passiveExpanded.clear(); renderPassive()`);
   assert.equal(element('passive-rows').innerHTML, '');
   let finishAPI;
   context.fetch = () => new Promise(resolve => { finishAPI = resolve; });

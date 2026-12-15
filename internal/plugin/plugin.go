@@ -10,11 +10,12 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"time"
 )
 
 const (
 	pluginID      = "cpa-codex-candy-eval"
-	pluginVersion = "0.4.9-passive.4"
+	pluginVersion = "0.4.9-passive.5"
 	ABIVersion    = 1
 	// rpcSchemaVersion is the version of CPA's plugin RPC contract, not of the state file.
 	rpcSchemaVersion = 6
@@ -199,6 +200,7 @@ func stateResponse() managementResponse {
 	}
 	mu.Lock()
 	defer mu.Unlock()
+	records.pruneIncidents(time.Now())
 	views := make([]credentialView, len(auths))
 	for i, auth := range auths {
 		views[i] = credentialView{
@@ -230,6 +232,11 @@ func Quiesce() {
 	}
 	mu.Unlock()
 	tasks.Wait()
+	mu.Lock()
+	defer mu.Unlock()
+	if records.passiveDirty {
+		_ = saveStateLocked()
+	}
 }
 
 func mustDecode[T any](data []byte) T {

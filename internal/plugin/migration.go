@@ -57,8 +57,13 @@ func readState(data []byte) (s state, version int, err error) {
 		for model, sample := range models {
 			if sample.Missing > 0 && sample.CheckedAt.Sub(sample.Overload).Abs() <= signalWindow {
 				sample.Overloaded = true
-				models[model] = sample
 			}
+			// Preserve a live warning from a pre-history snapshot without
+			// inventing a start time or adding to the new counters.
+			if sample.Total == 0 && sample.Missing > 0 && len(sample.Incidents) == 0 {
+				sample.Incidents = []passiveIncident{{Last: sample.CheckedAt, Start: sample.CheckedAt, Count: sample.Missing, Overloaded: sample.Overloaded}}
+			}
+			models[model] = sample
 		}
 	}
 	s.SchemaVersion = stateSchemaVersion
