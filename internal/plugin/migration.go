@@ -44,8 +44,22 @@ func readState(data []byte) (s state, version int, err error) {
 			return s, version, fmt.Errorf("测试记录从 schema %d 迁移失败：%w", v, err)
 		}
 	}
+	// Older snapshots had no discovery switch. Preserve an explicit false.
+	s.PassiveSettings = emptyState().PassiveSettings
 	if data, err = json.Marshal(file); err == nil {
 		err = json.Unmarshal(data, &s)
+	}
+	if s.PassiveSettings.Models == nil {
+		s.PassiveSettings = emptyState().PassiveSettings
+	}
+	// Older snapshots only stored the latest overload timestamp.
+	for _, models := range s.Passive {
+		for model, sample := range models {
+			if sample.Missing > 0 && sample.CheckedAt.Sub(sample.Overload).Abs() <= signalWindow {
+				sample.Overloaded = true
+				models[model] = sample
+			}
+		}
 	}
 	s.SchemaVersion = stateSchemaVersion
 	s.Candies, s.Fingerprints, s.Pelicans = recent(s.Candies), recent(s.Fingerprints), recent(s.Pelicans)

@@ -1,42 +1,46 @@
 <div align="center">
   <h1>Codex 降智测试（CLIProxyAPI 插件）</h1>
-  <p>在 <a href="https://github.com/router-for-me/CLIProxyAPI">CLIProxyAPI</a> 管理面板中用<strong>糖果题</strong>、<strong>指纹检测</strong>、<strong>画鹈鹕</strong>和 <strong>SIWC 检测</strong>测试 Codex 凭证。</p>
-  <p>
-    <a href="https://github.com/haowang02/cpa-plugin-codex-candy-eval/releases/latest"><img src="https://img.shields.io/github/v/release/haowang02/cpa-plugin-codex-candy-eval?label=release" alt="Latest release"></a>
-    <a href="https://github.com/haowang02/cpa-plugin-codex-candy-eval/releases"><img src="https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/haowang02/cpa-plugin-codex-candy-eval/badges/downloads.json" alt="Plugin package downloads"></a>
-    <img src="https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-blue" alt="Platforms: Windows, macOS, and Linux">
-    <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License"></a>
-  </p>
+  <p>基于现有请求观察 Codex 响应头，按需用糖果题复测。</p>
 </div>
-<img src="docs/images/example.png" alt="example" width="100%" />
 
-## 安装
+## 被动检测
 
-### CPA 版本要求
+本分支基于 [Candy Eval v0.4.8](https://github.com/haowang02/cpa-plugin-codex-candy-eval) 开发。打开 **Codex 降智测试 → 糖果题 → 被动检测**，打开「启用被动检测」即可开始。**总开关默认关闭，自动发现模型默认开启。**
 
-最低要求 CPA [v7.3.3](https://github.com/router-for-me/CLIProxyAPI/releases/tag/v7.3.3)。
+- **自动发现**。只要 Codex 的一次成功生成同时返回 Enabled 为 true 和非空的 Faster-Model，插件就会自动勾选该请求的上游模型并标记「自动发现」。不会把 Faster-Model 的值当作新模型。没有流量的模型需要等待首次有效请求。
+- **手动选择**。两种模式都可以勾选模型或输入上游模型 ID。取消勾选后会记住排除项，再次勾选即可恢复。关闭「自动发现模型」后仅监测手动勾选项（含预选项），保留发现记录。重新打开后自动纳入尚未排除的已发现模型。
+- **判断范围**。按 CPA 用量事件中的 `Model` 精确匹配，手动输入时请勿使用客户端别名或推理强度后缀。预选 `gpt-6.2-astra`、`gpt-6.2-sol`、`gpt-6.3-astra` 已有历史基线。其他模型全局发现，每个凭证需先有一次完整响应头记录才会提示后续缺失。
 
-### 插件商店
+设置会立即保存到插件端，所有管理端共用。关闭总开关后停止发现和监测，历史摘要保留。清空记录保留设置和发现列表，新模型需要重新积累正常样本。
 
-CPA 管理面板（CPAMC、CPAMP 或 [Oh My CPA](https://github.com/WizisCool/oh-my-cpa)）插件商店搜索安装 `cpa-codex-candy-eval`，并在面板左侧打开「Codex 降智测试」。
+插件通过 CPA 的 `usage.handle` 观察新请求，无需开启请求日志、读取 CPAMP 数据库或部署定时巡检。关闭时直接忽略回调。被动检测不额外请求模型，不自动调整凭证。展开面板可查看最近一次有效观测和同模型最近的糖果题结果。异常排在前面，时间按请求开始时间显示。并发请求中，30 分钟内迟到的完整响应会修正连续缺失次数，保留更新的异常。
 
-### 人工安装
+| 观测 | 显示 |
+| --- | --- |
+| 成功生成，同时缺少 `X-Codex-Safety-Buffering-Enabled` 和 `X-Codex-Safety-Buffering-Faster-Model`，仍有 Codex 套餐、主额度使用率或 Turn State 响应头 | 首次缺失，提示疑似降智 |
+| 同一凭证、同一模型连续缺失，相邻有效请求间隔不超过 30 分钟 | 连续缺失次数 |
+| 缺失请求前后 30 分钟内还出现 `server_is_overloaded` 的 502 | 附加过载标记，502 本身不触发预警 |
+| Enabled 为 true 且 Faster-Model 非空 | 响应头完整或已恢复，保留上次缺失时间 |
 
-进入 CPA 工作目录，执行对应的安装命令。macOS 和 Linux：
+无可用响应头、字段不全、值为空或 Enabled 为 false 时跳过，保留上次有效观测。请结合时间判断，长时间无请求不会自动恢复。代理过滤响应头也可能触发提示，无法据此确定实际模型或答题质量。
+
+点击 **复测一次** 会消耗额度，用该行凭证、模型和工具栏的推理强度运行一道糖果题，沿用原有失败重试规则。主动测试产生的 CPA 用量事件也会参与观察。答题结果单独展示，历史答案可能早于本次异常。
+
+管理接口 `GET /v0/management/plugins/cpa-codex-candy-eval/state` 返回 `passive_settings`。通过 `PUT /v0/management/plugins/cpa-codex-candy-eval/passive/settings` 提交完整设置，例如 `{"enabled":true,"auto_discover":true,"models":["gpt-6.3-astra"],"excluded":["gpt-6-luna"]}`。手动列表 `models` 和排除列表 `excluded` 各最多 200 项。服务器维护的 `discovered` 只读，最多 200 项。自动模式允许手动列表为空。兼容旧版请求，提交时省略 `auto_discover` 代表纯手动模式。
+
+状态接口的 `credentials[].passive` 按模型提供最近有效请求时间 `checked_at`、连续缺失次数 `missing`、上次缺失时间 `last_missing`、最近过载时间 `overload` 和本次缺失的过载标记 `overloaded`。无观测的字段可省略。被动检测只在原状态文件中保存摘要，不保存原始响应头、请求内容或密钥。初次观测、告警等级变化与恢复时保存，连续同状态的时间及计数随快照更新，重启后可能略有滞后。
+
+## 安装被动检测版
+
+已在 Linux amd64 的 CPA v8.1.23 验证插件加载。需使用能向插件传递 `UsageRecord.ResponseHeaders` 的 CPA 版本。上游商店和原安装脚本提供原版。如需此分支，请在 Linux amd64 上使用 Go 1.24+ 和 C 编译器构建。
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/haowang02/cpa-plugin-codex-candy-eval/main/install.sh | sh
+mkdir -p dist
+CGO_ENABLED=1 go build -trimpath -tags cshared -buildmode=c-shared \
+  -o dist/cpa-codex-candy-eval-v0.4.9-passive.4.so ./cmd/cpa-codex-candy-eval
 ```
 
-Windows 请先停止 CPA，再在 PowerShell 中运行：
-
-```powershell
-irm https://raw.githubusercontent.com/haowang02/cpa-plugin-codex-candy-eval/main/install.ps1 | iex
-```
-
-也可以从 [Releases](https://github.com/haowang02/cpa-plugin-codex-candy-eval/releases/latest) 下载对应平台的压缩包，解压后将插件文件重命名为 `cpa-codex-candy-eval-v<版本号>.<扩展名>`，放入对应的 `plugins/<系统>/<架构>/` 目录。
-
-在 CPA 的 `config.yaml` 中启用插件：
+本分支沿用原插件 ID 和历史记录。备份旧库及状态文件，将旧库移出扫描目录，把新库放入 CPA 工作目录的 `plugins/linux/amd64/`。若已有商店版本锁定，请同步更新 `store.version` 和 `store.release-tag` 为 `0.4.9-passive.4` 和 `v0.4.9-passive.4`。启用插件并重启 CPA，确认插件列表中显示新版本且已注册、已启用。
 
 ```yaml
 plugins:
@@ -80,7 +84,7 @@ plugins:
 
 - 测试会消耗凭证额度。糖果题、指纹检测和画鹈鹕每次请求都以新会话的完整 Codex CLI 上下文发出，输入约 1.4 万 Token；SIWC 检测仅发送简短请求。
 - 每个凭证的每种测试都保留最近 20 次记录，刷新或重启后仍可查看。
-- 点击标签栏右侧的垃圾桶可清空全部测试记录；凭证列表右上角的垃圾桶只清空当前测试的记录。
+- 标签栏右侧的垃圾桶会清空全部测试记录和被动检测结果。凭证列表右上角的垃圾桶只清空当前主动测试的记录。
 - 单次请求有时间限制：SIWC 检测 1 分钟，指纹检测 3 分钟，糖果题和画鹈鹕 10 分钟。超时的请求会被中断。
 - SIWC 检测仅请求一次；其他测试遇到请求失败或无效回答时最多尝试 3 次。凭证冷却、额度用尽及糖果题答错不重试。耗时和 Token 包含所有重试；CPA 自身的重试由其配置决定。
 

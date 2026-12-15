@@ -56,6 +56,26 @@ const visible = () => plain(run(`visibleCredentials().map(a => a.id)`));
 const stableID = (kind, parts) => kind + ':' + crypto.createHash('sha256').update(kind + parts.map(x => '\0' + (x || '').trim()).join('')).digest('hex').slice(0, 12);
 
 (async () => {
+  run(`passiveSettings = {enabled:false, models:["gpt-6.3-astra"]};
+    credentials = [{id:"a",name:"<demo>",candies:[{model:"gpt-6.2-sol",status:"wrong"}],
+    passive:{"gpt-6.3-astra":{checked_at:"2026-01-01T00:00:00Z",missing:2,overloaded:true,overload:"2026-01-01T00:40:00Z"}}}]; renderPassive()`);
+  assert.equal(element('passive-count').textContent, '已关闭');
+  assert.equal(element('passive-rows').innerHTML, '');
+  run(`passiveSettings = {enabled:true, models:["gpt-6.2-sol"]}; renderPassive()`);
+  assert.equal(element('passive-rows').innerHTML, '');
+  run(`passiveSettings.discovered = ["gpt-6.3-astra"]; renderPassive()`);
+  assert.equal(element('passive-rows').innerHTML, '', 'manual mode ignores discoveries');
+  run(`passiveSettings.auto_discover = true; renderPassive()`);
+  assert.match(element('passive-models').innerHTML, /自动发现/);
+  assert.equal(element('passive-selection').textContent, '监测模型 · 已选 2 个');
+  run(`passiveSettings.excluded = ["gpt-6.3-astra"]; renderPassive()`);
+  assert.equal(element('passive-rows').innerHTML, '', 'exclusions override discovery');
+  run(`passiveSettings.excluded = []; passiveSettings.models = ["gpt-6.3-astra"]; renderPassive()`);
+  assert.match(element('passive-count').innerHTML, /疑似降智 1 项/);
+  assert.match(element('passive-rows').innerHTML, /&lt;demo&gt;.*连续缺失 2 次.*过载 502/s);
+  assert.doesNotMatch(element('passive-rows').innerHTML, /答错/, 'another model cannot corroborate this warning');
+  run(`credentials = []; passiveSettings = null; renderPassive()`);
+  assert.equal(element('passive-rows').innerHTML, '');
   let finishAPI;
   context.fetch = () => new Promise(resolve => { finishAPI = resolve; });
   run(`key='old-login'`);

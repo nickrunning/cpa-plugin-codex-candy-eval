@@ -14,7 +14,7 @@ import (
 
 const (
 	pluginID      = "cpa-codex-candy-eval"
-	pluginVersion = "0.4.8"
+	pluginVersion = "0.4.9-passive.4"
 	ABIVersion    = 1
 	// rpcSchemaVersion is the version of CPA's plugin RPC contract, not of the state file.
 	rpcSchemaVersion = 6
@@ -82,12 +82,17 @@ func HandleMethod(method string, request []byte) (response []byte) {
 				"Name":             pluginID,
 				"Version":          pluginVersion,
 				"Author":           "haowang02",
-				"GitHubRepository": "https://github.com/haowang02/cpa-plugin-codex-candy-eval",
+				"GitHubRepository": "https://github.com/nickrunning/cpa-plugin-codex-candy-eval",
 				"Logo":             "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte(logoSVG)),
 				"ConfigFields":     []any{},
 			},
-			"capabilities": map[string]bool{"management_api": true},
+			"capabilities": map[string]bool{"management_api": true, "usage_plugin": true},
 		})
+	case "usage.handle":
+		if err := observeUsage(request); err != nil {
+			return errorEnvelope("invalid_usage", err.Error(), http.StatusBadRequest)
+		}
+		return okEnvelope(struct{}{})
 	case "management.register":
 		registered := make([]map[string]string, len(routes))
 		for i, r := range routes {
@@ -95,7 +100,7 @@ func HandleMethod(method string, request []byte) (response []byte) {
 		}
 		return okEnvelope(map[string]any{
 			"routes":    registered,
-			"resources": []map[string]string{{"Path": uiPath, "Menu": "Codex 降智测试", "Description": "通过糖果题、指纹检测和画鹈鹕检测 CPA 凭证"}},
+			"resources": []map[string]string{{"Path": uiPath, "Menu": "Codex 降智测试", "Description": "被动监测 Codex 响应头，按需运行糖果题等测试"}},
 		})
 	case "management.handle":
 		var req managementRequest
@@ -130,6 +135,7 @@ var routes = func() []route {
 	return []route{
 		{http.MethodPost, "/credentials/sync", "Sync configured credential identities", withBody(syncCredentialsResponse)},
 		{http.MethodGet, "/state", "View credentials with their test records", func(managementRequest) managementResponse { return stateResponse() }},
+		{http.MethodPut, "/passive/settings", "Configure passive Codex monitoring", withBody(savePassiveSettings)},
 		{http.MethodPost, "/cancel", "Stop the tests running on credentials", withBody(cancelResponse)},
 		{http.MethodDelete, "/records", "Clear the records of every test", clearRecords("all")},
 		{http.MethodPost, "/candy/run", "Run the candy test on credentials", withBody(candyRunResponse)},
@@ -172,11 +178,12 @@ func handleManagement(req managementRequest) managementResponse {
 // credentialView is a credential with the test it runs and the summaries of its records.
 type credentialView struct {
 	credential
-	Running      *progress           `json:"running,omitempty"`
-	Candies      []candyRecord       `json:"candies"`
-	Fingerprints []fingerprintRecord `json:"fingerprints"`
-	Pelicans     []pelicanRecord     `json:"pelicans"`
-	SIWC         []siwcRecord        `json:"siwc"`
+	Running      *progress                `json:"running,omitempty"`
+	Passive      map[string]passiveSample `json:"passive,omitempty"`
+	Candies      []candyRecord            `json:"candies"`
+	Fingerprints []fingerprintRecord      `json:"fingerprints"`
+	Pelicans     []pelicanRecord          `json:"pelicans"`
+	SIWC         []siwcRecord             `json:"siwc"`
 }
 
 func stateResponse() managementResponse {
@@ -197,13 +204,14 @@ func stateResponse() managementResponse {
 		views[i] = credentialView{
 			credential:   auth,
 			Running:      running[auth.ID],
+			Passive:      records.Passive[auth.ID],
 			Candies:      append([]candyRecord{}, records.Candies[auth.ID]...),
 			Fingerprints: summaries(records.Fingerprints[auth.ID]),
 			Pelicans:     summaries(records.Pelicans[auth.ID]),
 			SIWC:         append([]siwcRecord{}, records.SIWC[auth.ID]...),
 		}
 	}
-	return jsonResponse(http.StatusOK, map[string]any{"credentials": views, "storage_error": storageError})
+	return jsonResponse(http.StatusOK, map[string]any{"credentials": views, "storage_error": storageError, "passive_settings": records.PassiveSettings})
 }
 
 func summaries[T interface{ summary() T }](list []T) []T {

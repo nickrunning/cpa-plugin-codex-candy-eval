@@ -119,7 +119,7 @@ function rowNode(html) {
 }
 
 function renderPageActions() {
-  $("clear-all").disabled = pending || credentials.every((a) => !a.candies.length && !a.fingerprints.length && !a.pelicans.length && !a.siwc.length);
+  $("clear-all").disabled = pending || credentials.every((a) => !a.candies.length && !a.fingerprints.length && !a.pelicans.length && !a.siwc.length && !a.passive);
   $("refresh").disabled = pending || refreshing;
   $("refresh").setAttribute("aria-busy", refreshing);
 }
@@ -168,6 +168,7 @@ async function load({ refresh = false } = {}) {
     const data = await api(BASE + "/state", { signal: controller.signal });
     if (controller.signal.aborted) return;
     credentials = stateCredentials(data);
+    passiveSettings = data.passive_settings || null;
     pruneCredentialCatalog();
     storageError = data.storage_error || "";
     loadError = "";
@@ -240,6 +241,8 @@ function showLogin(message) {
   }
   resetCatalogCache();
   credentials = [];
+  passiveSettings = null;
+  $("passive-id").value = "";
   loadError = storageError = "";
   for (const collection of [candySelected, fingerprintSelected, pelicanSelected, siwcSelected, candyExpanded, fingerprintExpanded, pelicanExpanded, siwcExpanded, candyAnswersExpanded, pelicanPages]) collection.clear();
   for (const id of notices.keys()) setNotice(id, "");

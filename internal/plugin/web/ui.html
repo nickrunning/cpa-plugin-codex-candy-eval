@@ -32,7 +32,7 @@
           <button id="tab-siwc" class="tab" role="tab" aria-selected="false" aria-controls="siwc-panel" tabindex="-1" type="button">SIWC 检测</button>
         </div>
         <div class="page-actions">
-          <button id="clear-all" type="button" aria-label="清空全部测试记录" data-tip disabled><i data-icon="trash-2"></i></button>
+          <button id="clear-all" type="button" aria-label="清空全部测试记录和被动检测结果" data-tip disabled><i data-icon="trash-2"></i></button>
           <button id="refresh" type="button" aria-label="刷新凭证和模型" data-tip aria-busy="false"><i data-icon="rotate-cw"></i></button>
         </div>
       </div>
@@ -47,6 +47,23 @@
             </div>
           </details>
         </div>
+        <details class="card passive" id="passive">
+          <summary><i data-icon="chevron-right" data-class="chev"></i><strong>被动检测</strong><span id="passive-count"></span></summary>
+          <div class="passive-controls">
+            <label class="switch"><input id="passive-enabled" type="checkbox" role="switch" disabled>启用被动检测</label>
+            <label class="switch"><input id="passive-auto" type="checkbox" role="switch" disabled>自动发现模型</label>
+            <details id="passive-picker">
+              <summary id="passive-selection">选择模型</summary>
+              <div id="passive-models"></div>
+              <form id="passive-add">
+                <input id="passive-id" aria-label="上游模型 ID" placeholder="其他上游模型 ID" maxlength="200" required>
+                <button class="btn ghost" type="submit">添加</button>
+              </form>
+            </details>
+          </div>
+          <p><span id="passive-help"></span> 被动检测不消耗额度，复测会运行一道糖果题。</p>
+          <div id="passive-rows"></div>
+        </details>
         <form id="candy-toolbar" class="card toolbar">
           <label class="field"><span class="field-label">模型</span><span class="native-select"><select id="candy-model"></select></span></label>
           <label class="field"><span class="field-label">推理强度</span><span class="native-select"><select id="candy-effort"></select></span></label>

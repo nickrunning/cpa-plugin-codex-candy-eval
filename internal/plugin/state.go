@@ -34,15 +34,23 @@ func recent[T any](h history[T]) history[T] {
 
 // state is everything the plugin persists, in the layout of schema stateSchemaVersion.
 type state struct {
-	SchemaVersion int                        `json:"schema_version"`
-	Candies       history[candyRecord]       `json:"candies"`
-	Fingerprints  history[fingerprintRecord] `json:"fingerprints"`
-	Pelicans      history[pelicanRecord]     `json:"pelicans"`
-	SIWC          history[siwcRecord]        `json:"siwc"`
+	lastSnapshot    time.Time                           // In-memory throttle for passive observations.
+	SchemaVersion   int                                 `json:"schema_version"`
+	PassiveSettings passiveSettings                     `json:"passive_settings"`
+	Passive         map[string]map[string]passiveSample `json:"passive,omitempty"`
+	Candies         history[candyRecord]                `json:"candies"`
+	Fingerprints    history[fingerprintRecord]          `json:"fingerprints"`
+	Pelicans        history[pelicanRecord]              `json:"pelicans"`
+	SIWC            history[siwcRecord]                 `json:"siwc"`
 }
 
 func emptyState() state {
-	return state{SchemaVersion: stateSchemaVersion, Candies: history[candyRecord]{}, Fingerprints: history[fingerprintRecord]{}, Pelicans: history[pelicanRecord]{}, SIWC: history[siwcRecord]{}}
+	return state{
+		SchemaVersion:   stateSchemaVersion,
+		PassiveSettings: passiveSettings{AutoDiscover: true, Models: slices.Clone(baselineModels)},
+		Candies:         history[candyRecord]{}, Fingerprints: history[fingerprintRecord]{},
+		Pelicans: history[pelicanRecord]{}, SIWC: history[siwcRecord]{},
+	}
 }
 
 // record is what the records of every test have.
@@ -127,6 +135,8 @@ func saveStateLocked() error {
 	storageError = ""
 	if err != nil {
 		storageError = "测试记录保存失败：" + err.Error()
+	} else {
+		records.lastSnapshot = time.Now()
 	}
 	return err
 }
@@ -185,6 +195,7 @@ func clearRecordsResponse(test string) managementResponse {
 		records.Pelicans = history[pelicanRecord]{}
 	case "all":
 		records = emptyState()
+		records.PassiveSettings = previous.PassiveSettings
 	default:
 		return jsonError(http.StatusBadRequest, "未知测试类型")
 	}

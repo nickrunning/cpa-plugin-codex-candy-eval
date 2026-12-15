@@ -399,3 +399,29 @@ dialog::backdrop { background: rgb(0 0 0 / 35%); }
   .spin, #refresh[aria-busy="true"] .icon { animation: none; }
   .page-navigation button, .mark-hit, .copy-btn, .chev, .credential .name, .switch > input, .switch > input::before { transition: none; }
 }
+
+/* Passive Codex observations */
+.passive { margin-bottom: 12px; }
+.passive > summary { display: flex; align-items: center; gap: 8px; padding: 12px 16px; cursor: pointer; list-style: none; }
+.passive summary::-webkit-details-marker { display: none; }
+.passive[open] > summary .chev { transform: rotate(90deg); }
+.passive p, #passive-count, .passive-row small { color: var(--muted); font-size: 12px; }
+.passive-controls { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px 24px; padding: 0 16px 10px; font-size: 13px; }
+.passive-controls .switch { color: var(--ink); font-size: inherit; }
+#passive-picker { flex: 1 1 220px; min-width: 0; }
+#passive-picker summary { cursor: pointer; color: var(--accent-ink); }
+#passive-models { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 10px 0; max-height: 180px; overflow-y: auto; }
+#passive-models label { display: flex; gap: 6px; align-items: center; overflow-wrap: anywhere; cursor: pointer; }
+#passive-models input, #passive-models .tag { flex: none; }
+#passive-add { display: flex; gap: 8px; max-width: 360px; }
+#passive-id { flex: 1; min-width: 0; padding: 0 8px; border-radius: 8px; border: 1px solid var(--control-line); background: var(--field); }
+.passive p { margin: 0 16px 8px; }
+.passive-row { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.4fr) minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 12px 16px; border-top: 1px solid var(--line); overflow-wrap: anywhere; font-size: 13px; }
+.passive .verdict.err { color: var(--warning-ink); background: var(--warning-soft); border-color: var(--warning-line); }
+.passive .overload { display: inline-block; color: var(--warning-ink); white-space: nowrap; }
+#passive-rows { max-height: 50vh; overflow-y: auto; }
+.passive-row small { display: block; margin-top: 3px; }
+.passive-row .btn { justify-self: end; }
+@media (max-width: 720px) {
+  .passive-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+}

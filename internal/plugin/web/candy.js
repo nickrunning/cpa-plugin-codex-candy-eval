@@ -64,7 +64,89 @@ function candyTip(target) {
     <div class="tip-text ${r.error ? "error" : "markdown"}">${answerHTML(r)}</div>` : "";
 }
 
+let passiveSettings = null;
+
+function changePassive(change) {
+  if (pending || !passiveSettings) return;
+  const { enabled, auto_discover, models, excluded = [] } = { ...passiveSettings, ...change };
+  if (enabled && !auto_discover && !models.length) {
+    setNotice("flash", "手动模式需要至少勾选一个模型。", "warning");
+    renderPassive();
+    return;
+  }
+  return update("保存被动检测设置失败", async () => {
+    passiveSettings = await api(BASE + "/passive/settings", { method: "PUT", body: { enabled, auto_discover, models, excluded } });
+    $("passive-id").value = "";
+  });
+}
+
+function selectPassiveModel(id, checked) {
+  const models = new Set(passiveSettings.models);
+  const excluded = new Set(passiveSettings.excluded);
+  if (checked) {
+    models.add(id);
+    excluded.delete(id);
+  } else {
+    models.delete(id);
+    excluded.add(id);
+  }
+  return changePassive({ models: [...models], excluded: [...excluded] });
+}
+
+function renderPassive() {
+  const { enabled, auto_discover, models = [], discovered = [], excluded = [] } = passiveSettings || {};
+  const selected = new Set(models);
+  if (auto_discover) {
+    for (const id of discovered) if (!excluded.includes(id)) selected.add(id);
+  }
+  const disabled = pending || !passiveSettings;
+  $("passive-enabled").disabled = disabled;
+  $("passive-enabled").checked = !!enabled;
+  $("passive-auto").disabled = disabled;
+  $("passive-auto").checked = !!auto_discover;
+  $("passive-help").textContent = auto_discover
+    ? "自动加入返回完整 Safety Buffering 响应头的 Codex 模型。取消勾选后不再自动加入。"
+    : "仅监测手动勾选的 Codex 模型。";
+  $("passive-selection").textContent = `监测模型 · 已选 ${selected.size} 个`;
+  $("passive-id").disabled = disabled;
+  $("passive-add").querySelector("button").disabled = disabled;
+  const catalog = (catalogCache.models?.ids || []).filter((id) => /^gpt-/i.test(id) && !/[()]/.test(id));
+  const choices = [...new Set([...models, ...discovered, ...excluded, ...catalog])].sort(compareModels);
+  $("passive-models").innerHTML = choices.map((model) => {
+    const automatic = selected.has(model) && !models.includes(model);
+    return `<label><input type="checkbox" value="${esc(model)}" ${selected.has(model) ? "checked" : ""} ${disabled ? "disabled" : ""}>${esc(model)}${automatic ? '<small class="tag">自动发现</small>' : ""}</label>`;
+  }).join("");
+  if (!enabled) {
+    $("passive-count").textContent = passiveSettings ? "已关闭" : "等待读取设置";
+    $("passive-rows").innerHTML = "";
+    return;
+  }
+  const rows = credentials.flatMap((a) => Object.entries(a.passive || {})
+    .filter(([model, s]) => selected.has(model) && s.checked_at)
+    .map(([model, s]) => ({ a, model, s })));
+  rows.sort((x, y) => y.s.missing - x.s.missing || Date.parse(y.s.checked_at) - Date.parse(x.s.checked_at));
+  const alerts = rows.filter(({ s }) => s.missing).length;
+  $("passive-count").innerHTML = alerts
+    ? statusPill(rows[0].s.missing > 1 ? "bad" : "err", `疑似降智 ${alerts} 项`)
+    : rows.length ? `${rows.length} 项响应头完整` : "已开启 · 等待有效请求";
+  $("passive-rows").innerHTML = rows.map(({ a, model, s }) => {
+    const verdict = s.missing
+      ? statusPill(s.missing > 1 ? "bad" : "err", s.missing > 1 ? `连续缺失 ${s.missing} 次` : "首次缺失")
+      : statusPill("ok", s.last_missing ? "响应头已恢复" : "响应头完整");
+    const candy = a.candies.findLast((r) => r.model === model);
+    const last = candy ? `最近糖果题 ${candyVerdict(candy)} <small>${fmtTime(candy.time)}</small>` : "暂无答题结果";
+    const blocker = runBlocker("candy", a) || (!catalogCache.models?.ids.includes(model) && "模型列表中没有此模型");
+    return `<div class="passive-row">
+      <div class="credential"><b class="name">${esc(a.email || a.name || a.id)}</b><small class="mono">${esc(model)}</small></div>
+      <div>${verdict}${s.overloaded ? ' <span class="overload">过载 502</span>' : ""}<small>${fmtTime(s.checked_at)}${!s.missing && s.last_missing ? " · 上次缺失 " + fmtTime(s.last_missing) : ""}</small></div>
+      <div>${last}</div>
+      <button type="button" class="btn ghost" data-recheck="${esc(a.id)}" data-model="${esc(model)}" ${disabledFor(blocker)}>${a.running?.test === "candy" ? "测试中" : "复测一次"}</button>
+    </div>`;
+  }).join("");
+}
+
 function renderCandy() {
+  renderPassive();
   $("candy-rate-scope").textContent = `正确率按 ${modelName({ model: $("candy-model").value, effort: $("candy-effort").value })} 统计`;
   renderSelection("candy", candySelected, "测试");
   $("candy-clear").disabled = pending || credentials.every((a) => !a.candies.length);
@@ -72,6 +154,20 @@ function renderCandy() {
 }
 
 function initializeCandy() {
+  $("passive-enabled").addEventListener("change", (e) => changePassive({ enabled: e.target.checked }));
+  $("passive-auto").addEventListener("change", (e) => changePassive({ auto_discover: e.target.checked }));
+  $("passive-models").addEventListener("change", (e) => selectPassiveModel(e.target.value, e.target.checked));
+  $("passive-add").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const id = $("passive-id").value.trim();
+    if (id && passiveSettings) selectPassiveModel(id, true);
+  });
+  $("passive-rows").addEventListener("click", (e) => {
+    const button = e.target.closest("[data-recheck]");
+    if (!button || button.disabled) return;
+    const { recheck, model } = button.dataset;
+    return startTest("candy", { credential_ids: [recheck], model, effort: $("candy-effort").value, runs: 1 });
+  });
   fillSelect("candy-effort", DEFAULT_EFFORTS, preference("candy-effort", DEFAULT_EFFORT), DEFAULT_EFFORT);
   $("candy-runs").value = preference("candy-runs", 1);
   $("candy-runs").value = candyRuns();
